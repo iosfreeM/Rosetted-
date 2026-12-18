@@ -7,22 +7,17 @@ jobs:
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Generate project
-        run: xcodegen generate
       - name: Build
         run: |
-          xcodebuild -project SkyPlug.xcodeproj -scheme SkyPlug \
+          xcodebuild -project SkyPlug.xcodeproj -target SkyPlug \
             -configuration Release -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build \
+            SYMROOT="$PWD/build" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build
       - name: Package IPA
         run: |
           mkdir Payload
-          cp -R build/Build/Products/Release-iphoneos/SkyPlug.app Payload/
+          cp -R build/Release-iphoneos/SkyPlug.app Payload/
           zip -r SkyPlug.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
