@@ -9,15 +9,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build
         run: |
-          xcodebuild -project SkyPlug.xcodeproj -target SkyPlug \
-            -configuration Release -sdk iphoneos \
-            SYMROOT="$PWD/build" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build
-      - name: Package IPA
-        run: |
-          mkdir Payload
-          cp -R build/Release-iphoneos/SkyPlug.app Payload/
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          mkdir -p Payload/SkyPlug.app
+          xcrun --sdk iphoneos swiftc -O -parse-as-library \
+            -sdk "$SDK" -target arm64-apple-ios16.0 \
+            -module-name SkyPlug \
+            Sources/*.swift \
+            -o Payload/SkyPlug.app/SkyPlug
+          cp Sources/Info.plist Payload/SkyPlug.app/Info.plist
           zip -r SkyPlug.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
