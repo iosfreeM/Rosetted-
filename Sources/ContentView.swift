@@ -10,42 +10,45 @@ struct ContentView: View {
     @State private var showPicker = false
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            HomeBackground()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    header
-                    switch tab {
-                    case .home: HomeTabView(ble: ble, showPicker: $showPicker)
-                    case .automation: AutomationTabView(ble: ble)
-                    case .overview: OverviewTabView(ble: ble)
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 8)
-                .padding(.bottom, 120)
-            }
-
-            TabBar(tab: $tab)
+        TabView(selection: $tab) {
+            page("Мой дом", showButtons: true) { HomeTabView(ble: ble, showPicker: $showPicker) }
+                .tabItem { Label("Дом", systemImage: "house.fill") }
+                .tag(HomeTab.home)
+            page("Автоматизация") { AutomationTabView(ble: ble) }
+                .tabItem { Label("Автоматизация", systemImage: "checkmark.circle.fill") }
+                .tag(HomeTab.automation)
+            page("Обзор") { OverviewTabView(ble: ble) }
+                .tabItem { Label("Обзор", systemImage: "star.fill") }
+                .tag(HomeTab.overview)
         }
+        .tint(homeOrange)
         .sheet(isPresented: $showPicker) { PickerSheet(ble: ble, isPresented: $showPicker) }
         .onOpenURL { ble.handle($0) }
     }
 
-    private var title: String {
-        switch tab {
-        case .home: return "Мой дом"
-        case .automation: return "Автоматизация"
-        case .overview: return "Обзор"
+    private func page<C: View>(_ title: String, showButtons: Bool = false,
+                               @ViewBuilder content: () -> C) -> some View {
+        let inner = content()
+        return ZStack {
+            HomeBackground()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    header(title, showButtons: showButtons)
+                    inner
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
+            }
         }
+        .modifier(TabBarStyle())
     }
 
-    private var header: some View {
+    private func header(_ title: String, showButtons: Bool) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Spacer()
-                if tab == .home {
+                if showButtons {
                     HStack(spacing: 0) {
                         Button { showPicker = true } label: {
                             Image(systemName: "plus").font(.system(size: 20, weight: .medium))
@@ -72,6 +75,20 @@ struct ContentView: View {
     }
 }
 
+/// На iOS 26 системный таб-бар сам становится Liquid Glass; на старых — полупрозрачный.
+struct TabBarStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+        } else {
+            content
+                .toolbarBackground(.ultraThinMaterial, for: .tabBar)
+                .toolbarBackground(.visible, for: .tabBar)
+                .toolbarColorScheme(.dark, for: .tabBar)
+        }
+    }
+}
+
 // MARK: - фон
 struct HomeBackground: View {
     var body: some View {
@@ -88,42 +105,6 @@ struct HomeBackground: View {
                 .blur(radius: 70).offset(x: 120, y: 40)
         }
         .ignoresSafeArea()
-    }
-}
-
-// MARK: - нижнее меню
-struct TabBar: View {
-    @Binding var tab: HomeTab
-
-    var body: some View {
-        HStack(spacing: 4) {
-            item(.home, "house.fill", "Дом")
-            item(.automation, "checkmark.circle.fill", "Автоматизация")
-            item(.overview, "star.fill", "Обзор")
-        }
-        .padding(6)
-        .liquidGlass(Capsule(), interactive: true)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 6)
-    }
-
-    private func item(_ t: HomeTab, _ icon: String, _ label: String) -> some View {
-        let selected = tab == t
-        return Button { tab = t } label: {
-            VStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 24))
-                Text(label).font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
-            }
-            .foregroundStyle(selected ? homeOrange : Color.white)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .background {
-                if selected {
-                    Capsule().fill(Color.white.opacity(0.20))
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth: 0.8))
-                }
-            }
-        }
     }
 }
 
