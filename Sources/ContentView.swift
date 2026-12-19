@@ -1,29 +1,48 @@
 import SwiftUI
 
-private let homeOrange = Color(red: 1.0, green: 0.62, blue: 0.04)
+let homeOrange = Color(red: 1.0, green: 0.62, blue: 0.04)
 
 enum HomeTab { case home, automation, overview }
 
+enum ActiveSheet: String, Identifiable {
+    case picker, light, lightSetup
+    var id: String { rawValue }
+}
+
 struct ContentView: View {
     @StateObject private var ble = PlugBLE()
+    @StateObject private var light = TuyaLight()
     @State private var tab: HomeTab = .home
-    @State private var showPicker = false
+    @State private var sheet: ActiveSheet?
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         TabView(selection: $tab) {
-            page("Мой дом", showButtons: true) { HomeTabView(ble: ble, showPicker: $showPicker) }
+            page("Мой дом", showButtons: true) { HomeTabView(ble: ble, light: light, sheet: $sheet) }
                 .tabItem { Label("Дом", systemImage: "house.fill") }
                 .tag(HomeTab.home)
             page("Автоматизация") { AutomationTabView(ble: ble) }
                 .tabItem { Label("Автоматизация", systemImage: "checkmark.circle.fill") }
                 .tag(HomeTab.automation)
-            page("Обзор") { OverviewTabView(ble: ble) }
+            page("Обзор") { OverviewTabView(ble: ble, light: light, sheet: $sheet) }
                 .tabItem { Label("Обзор", systemImage: "star.fill") }
                 .tag(HomeTab.overview)
         }
         .tint(homeOrange)
-        .sheet(isPresented: $showPicker) { PickerSheet(ble: ble, isPresented: $showPicker) }
-        .onOpenURL { ble.handle($0) }
+        .sheet(item: $sheet) { s in
+            switch s {
+            case .picker: PickerSheet(ble: ble, dismiss: { sheet = nil })
+            case .light: LightSheet(light: light, openSetup: { sheet = .lightSetup }, dismiss: { sheet = nil })
+            case .lightSetup: LightSetupSheet(light: light, dismiss: { sheet = nil })
+            }
+        }
+        .onOpenURL { url in
+            if (url.host ?? "").lowercased().hasPrefix("light") { light.handle(url) } else { ble.handle(url) }
+        }
+        .onAppear { light.query() }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { light.query() }
+        }
     }
 
     private func page<C: View>(_ title: String, showButtons: Bool = false,
@@ -50,12 +69,13 @@ struct ContentView: View {
                 Spacer()
                 if showButtons {
                     HStack(spacing: 0) {
-                        Button { showPicker = true } label: {
+                        Button { sheet = .picker } label: {
                             Image(systemName: "plus").font(.system(size: 20, weight: .medium))
                                 .frame(width: 56, height: 46)
                         }
                         Menu {
-                            Button("Искать заново") { showPicker = true }
+                            Button("Добавить розетку") { sheet = .picker }
+                            Button("Настроить подсветку") { sheet = .lightSetup }
                             Button("Забыть розетку", role: .destructive) { ble.forget() }
                         } label: {
                             Image(systemName: "ellipsis").font(.system(size: 20, weight: .medium))
@@ -111,12 +131,14 @@ struct HomeBackground: View {
 // MARK: - вкладка «Дом»
 struct HomeTabView: View {
     @ObservedObject var ble: PlugBLE
-    @Binding var showPicker: Bool
+    @ObservedObject var light: TuyaLight
+    @Binding var sheet: ActiveSheet?
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
             if ble.hasSaved { PlugTile(ble: ble) }
-            AddTile { showPicker = true }
+            LightTile(light: light, sheet: $sheet)
+            AddTile { sheet = .picker }
         }
     }
 }
@@ -266,6 +288,8 @@ struct AutomationTabView: View {
 // MARK: - вкладка «Обзор»
 struct OverviewTabView: View {
     @ObservedObject var ble: PlugBLE
+    @ObservedObject var light: TuyaLight
+    @Binding var sheet: ActiveSheet?
 
     var body: some View {
         VStack(spacing: 14) {
@@ -273,14 +297,27 @@ struct OverviewTabView: View {
                 Label("Команды iOS и Siri", systemImage: "wand.and.stars").font(.headline)
                 Text("В приложении «Команды» создайте команду с действием «Открыть URL» и одной из ссылок. Её можно повесить на Siri, кнопку действия, Back Tap или иконку на экране.")
                     .font(.footnote).opacity(0.8)
-                ForEach(["skyplug://on", "skyplug://off", "skyplug://toggle"], id: \.self) { u in
+                ForEach(["skyplug://on", "skyplug://off", "skyplug://toggle",
+                         "skyplug://light-on", "skyplug://light-off", "skyplug://light-toggle",
+                         "skyplug://light-color/FF0000"], id: \.self) { u in
                     Text(u).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
                 }
             }
             .glassCard()
 
             VStack(alignment: .leading, spacing: 10) {
-                Label("Состояние", systemImage: "antenna.radiowaves.left.and.right").font(.headline)
+                Label("Подсветка", systemImage: "lightbulb.fill").font(.headline)
+                Text(light.configured ? light.status : "Не настроена").font(.footnote).opacity(0.8)
+                HStack {
+                    Button("Цвет и режимы") { sheet = .light }
+                    Button("Настройка") { sheet = .lightSetup }
+                }
+                .buttonStyle(.bordered).tint(homeOrange)
+            }
+            .glassCard()
+
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Состояние розетки", systemImage: "antenna.radiowaves.left.and.right").font(.headline)
                 Text(ble.status).font(.footnote).opacity(0.8)
                 HStack {
                     Button("Авторизоваться") { ble.authorize() }
@@ -320,7 +357,7 @@ struct OverviewTabView: View {
 // MARK: - выбор розетки
 struct PickerSheet: View {
     @ObservedObject var ble: PlugBLE
-    @Binding var isPresented: Bool
+    var dismiss: () -> Void
 
     var body: some View {
         ZStack {
@@ -330,7 +367,7 @@ struct PickerSheet: View {
                     HStack {
                         Text("Добавить аксессуар").font(.system(size: 28, weight: .bold))
                         Spacer()
-                        Button { isPresented = false } label: {
+                        Button { dismiss() } label: {
                             Image(systemName: "xmark.circle.fill").font(.system(size: 28))
                                 .symbolRenderingMode(.hierarchical)
                         }
@@ -349,7 +386,7 @@ struct PickerSheet: View {
                         ForEach(ble.found) { d in
                             Button {
                                 ble.select(d)
-                                isPresented = false
+                                dismiss()
                             } label: {
                                 HStack {
                                     Image(systemName: "powerplug.fill").foregroundStyle(homeOrange)
