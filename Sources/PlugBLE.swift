@@ -111,6 +111,7 @@ final class PlugBLE: NSObject, ObservableObject {
     func cancelTimer() { timerEnd = nil }
 
     func select(_ d: FoundDevice) {
+        if let old = peripheral, old.identifier != d.id { central.cancelPeripheralConnection(old) }
         defaults.set(d.id.uuidString, forKey: "periph")
         hasSaved = true
         connect(d.peripheral)
@@ -150,9 +151,11 @@ final class PlugBLE: NSObject, ObservableObject {
     // MARK: внутреннее
     private func startScan() {
         guard central.state == .poweredOn else { return }
-        status = "Поиск устройств…"
+        if !hasSaved { status = "Поиск устройств…" }
         central.scanForPeripherals(withServices: nil, options: nil)
     }
+
+    func stopScan() { central?.stopScan() }
 
     private func connect(_ p: CBPeripheral) {
         central.stopScan()
