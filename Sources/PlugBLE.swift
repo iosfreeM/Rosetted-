@@ -8,6 +8,8 @@ struct FoundDevice: Identifiable {
     var rssi: Int
 }
 
+enum PlugAction { case on, off, toggle }
+
 final class PlugBLE: NSObject, ObservableObject {
     // Nordic UART — на нём работает протокол Ready for Sky (R4S)
     static let service = CBUUID(string: "6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
@@ -17,11 +19,20 @@ final class PlugBLE: NSObject, ObservableObject {
     @Published var found: [FoundDevice] = []
     @Published var status = "Запуск…"
     @Published var connected = false
+    @Published var ready = false
     @Published var isOn: Bool? = nil
     @Published var log: [String] = []
     @Published var hasSaved: Bool
+    @Published var timerEnd: Date? = nil
+
     @Published var onHex: String { didSet { defaults.set(onHex, forKey: "onHex") } }
     @Published var offHex: String { didSet { defaults.set(offHex, forKey: "offHex") } }
+
+    // Расписание (минуты от полуночи)
+    @Published var schedOnEnabled: Bool { didSet { defaults.set(schedOnEnabled, forKey: "sOnE") } }
+    @Published var schedOffEnabled: Bool { didSet { defaults.set(schedOffEnabled, forKey: "sOffE") } }
+    @Published var schedOnMinutes: Int { didSet { defaults.set(schedOnMinutes, forKey: "sOnM") } }
+    @Published var schedOffMinutes: Int { didSet { defaults.set(schedOffMinutes, forKey: "sOffM") } }
 
     private let defaults = UserDefaults.standard
     private var central: CBCentralManager!
@@ -31,13 +42,22 @@ final class PlugBLE: NSObject, ObservableObject {
     private var counter: UInt8 = 0
     private var lastCmd: UInt8?
     private var pendingState: Bool?
+    private var pendingAction: PlugAction?
+    private var ticker: Timer?
+    private var lastMinute = -1
 
     override init() {
-        hasSaved = UserDefaults.standard.string(forKey: "periph") != nil
-        onHex = UserDefaults.standard.string(forKey: "onHex") ?? "03"
-        offHex = UserDefaults.standard.string(forKey: "offHex") ?? "04"
+        let d = UserDefaults.standard
+        hasSaved = d.string(forKey: "periph") != nil
+        onHex = d.string(forKey: "onHex") ?? "03"
+        offHex = d.string(forKey: "offHex") ?? "04"
+        schedOnEnabled = d.bool(forKey: "sOnE")
+        schedOffEnabled = d.bool(forKey: "sOffE")
+        schedOnMinutes = d.object(forKey: "sOnM") as? Int ?? 8 * 60
+        schedOffMinutes = d.object(forKey: "sOffM") as? Int ?? 23 * 60
         super.init()
         central = CBCentralManager(delegate: self, queue: .main)
+        ticker = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.tick() }
     }
 
     // MARK: ключ авторизации (8 байт), генерируется один раз
@@ -62,6 +82,34 @@ final class PlugBLE: NSObject, ObservableObject {
     func requestStatus() { send(0x06) }
     func authorize() { send(0xFF, keyBytes) }
 
+    /// Выполнить действие; если ещё нет соединения — выполнится, как только оно появится
+    func perform(_ a: PlugAction) {
+        guard connected, ready else { pendingAction = a; return }
+        switch a {
+        case .on: setPower(true)
+        case .off: setPower(false)
+        case .toggle: toggle()
+        }
+    }
+
+    func handle(_ url: URL) {
+        guard url.scheme?.lowercased() == "skyplug" else { return }
+        let word = (url.host ?? url.path).lowercased().replacingOccurrences(of: "/", with: "")
+        switch word {
+        case "on": perform(.on)
+        case "off": perform(.off)
+        case "toggle": perform(.toggle)
+        default: break
+        }
+    }
+
+    func startTimer(minutes: Int) {
+        perform(.on)
+        timerEnd = Date().addingTimeInterval(Double(minutes) * 60)
+    }
+
+    func cancelTimer() { timerEnd = nil }
+
     func select(_ d: FoundDevice) {
         defaults.set(d.id.uuidString, forKey: "periph")
         hasSaved = true
@@ -75,12 +123,29 @@ final class PlugBLE: NSObject, ObservableObject {
         defaults.removeObject(forKey: "periph")
         hasSaved = false
         connected = false
+        ready = false
         isOn = nil
         found = []
         startScan()
     }
 
     func rescan() { found = []; startScan() }
+
+    // MARK: таймер и расписание
+    private func tick() {
+        let now = Date()
+        if let end = timerEnd, now >= end {
+            timerEnd = nil
+            perform(.off)
+        }
+        let c = Calendar.current.dateComponents([.hour, .minute], from: now)
+        let m = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+        if m != lastMinute {
+            lastMinute = m
+            if schedOnEnabled && m == schedOnMinutes { perform(.on) }
+            if schedOffEnabled && m == schedOffMinutes { perform(.off) }
+        }
+    }
 
     // MARK: внутреннее
     private func startScan() {
@@ -140,7 +205,7 @@ final class PlugBLE: NSObject, ObservableObject {
 extension PlugBLE: CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ c: CBCentralManager) {
         guard c.state == .poweredOn else {
-            status = "Включите Bluetooth"; connected = false; return
+            status = "Включите Bluetooth"; connected = false; ready = false; return
         }
         if let s = defaults.string(forKey: "periph"), let uuid = UUID(uuidString: s),
            let p = c.retrievePeripherals(withIdentifiers: [uuid]).first {
@@ -165,7 +230,7 @@ extension PlugBLE: CBCentralManagerDelegate {
     }
 
     func centralManager(_ c: CBCentralManager, didConnect p: CBPeripheral) {
-        status = "Подключено, ищу сервис…"
+        status = "Подключено…"
         p.discoverServices([Self.service])
     }
 
@@ -176,6 +241,7 @@ extension PlugBLE: CBCentralManagerDelegate {
 
     func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
         connected = false
+        ready = false
         tx = nil; rx = nil
         if peripheral === p {
             status = "Отключено, переподключаюсь…"
@@ -200,6 +266,7 @@ extension PlugBLE: CBPeripheralDelegate {
         }
         guard tx != nil, rx != nil else { status = "Нет нужных характеристик"; return }
         connected = true
+        ready = false
         status = "Авторизация…"
         authorize()
     }
@@ -212,11 +279,16 @@ extension PlugBLE: CBPeripheralDelegate {
         let cmd = b[2]
         let ok = b[3] == 1
         if cmd == 0xFF {
+            ready = true
             if ok {
                 status = "Готово"
                 send(0x06)
             } else {
                 status = "Розетка не приняла ключ. Сбросьте её (зажать кнопку до мигания) и нажмите «Авторизоваться»"
+            }
+            if let a = pendingAction {
+                pendingAction = nil
+                perform(a)
             }
         } else if cmd == lastCmd, let ps = pendingState {
             if ok { isOn = ps }
