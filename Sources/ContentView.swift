@@ -60,8 +60,7 @@ struct ContentView: View {
                         }
                     }
                     .foregroundStyle(.white)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .background(Capsule().fill(Color.black.opacity(0.18)))
+                    .liquidGlass(Capsule(), interactive: true)
                 } else {
                     Color.clear.frame(height: 46)
                 }
@@ -103,8 +102,7 @@ struct TabBar: View {
             item(.overview, "star.fill", "Обзор")
         }
         .padding(6)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 36, style: .continuous))
-        .background(RoundedRectangle(cornerRadius: 36, style: .continuous).fill(Color.black.opacity(0.25)))
+        .liquidGlass(Capsule(), interactive: true)
         .padding(.horizontal, 16)
         .padding(.bottom, 6)
     }
@@ -119,10 +117,12 @@ struct TabBar: View {
             .foregroundStyle(selected ? homeOrange : Color.white)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 30, style: .continuous)
-                    .fill(selected ? Color(red: 0.32, green: 0.18, blue: 0.06).opacity(0.85) : Color.clear)
-            )
+            .background {
+                if selected {
+                    Capsule().fill(Color.white.opacity(0.20))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth: 0.8))
+                }
+            }
         }
     }
 }
@@ -172,11 +172,8 @@ struct PlugTile: View {
             .foregroundStyle(on ? Color.black.opacity(0.85) : Color.white)
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 150, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .fill(on ? Color.white.opacity(0.92) : Color.black.opacity(0.22))
-            )
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .liquidGlass(RoundedRectangle(cornerRadius: 28, style: .continuous),
+                         tint: on ? Color.white.opacity(0.7) : nil, interactive: true)
         }
         .buttonStyle(.plain)
         .disabled(!ble.connected)
@@ -205,10 +202,7 @@ struct AddTile: View {
             .foregroundStyle(.white)
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 150, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Color.black.opacity(0.22))
-            )
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .liquidGlass(RoundedRectangle(cornerRadius: 28, style: .continuous), interactive: true)
         }
         .buttonStyle(.plain)
     }
@@ -388,8 +382,7 @@ struct PickerSheet: View {
                             Divider().opacity(0.3)
                         }
                     }
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color.black.opacity(0.2)))
+                    .liquidGlass(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 }
                 .foregroundStyle(.white)
                 .padding(20)
@@ -406,7 +399,6 @@ extension View {
             .foregroundStyle(.white)
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color.black.opacity(0.2)))
+            .liquidGlass(RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 }
